@@ -697,7 +697,7 @@ to check (`withHints` (what a 401/403, a 404, a 5xx and a request timeout mean f
 | `src/mcp/stdio.ts` | stdio that answers the requests it has read when stdin ends, and a line that isn't JSON-RPC with an error (-32700, -32600) and a WARN record. |
 | `src/mcp/config.ts`, `run.ts`, `index.ts` | Options (`node:util` parseArgs), argv -> exit code, the bin (console into log records, SIGINT/SIGTERM, stdin's end; the environment and the credentials file for the key, from here only). |
 
-The protocol is the SDK's: `@modelcontextprotocol/server` 2.4.0, bundled with its core and zod
+The protocol is the SDK's: `@modelcontextprotocol/server` 2.5.0, bundled with its core, zod and `@opentelemetry/api` (telemetry stays off)
 (prepack). It serves the 2026-07-28 revision and the 2025 handshake (2025-11-25, 2025-06-18)
 statelessly, on stdio (`serveStdio`) and HTTP. The SDK bundles AJV 8.18 into its own code to
 validate tool arguments against the input schemas; an SBOM doesn't list that copy.
@@ -728,7 +728,7 @@ Saarland for women under 25 (suppressed), 814 per level (Q75 -2) and the region 
 (names in German and English, an ambiguous name, an occupation word, null figures, a median at the
 ceiling, the empty answers' reasons, a branch crossed with gender, another slice than asked for,
 gaps per level, a censored gap, live lists that differ). `tools/interop/` checks the built server
-against the official client 2.4.0 (stdio and HTTP; legacy, auto and pinned 2026-07-28) in ci.yml's
+against the official client 2.5.0 (stdio and HTTP; legacy, auto and pinned 2026-07-28) in ci.yml's
 `interop` job, with its own lockfile; `interop.json` gives both servers a test key (`env`) and
 answers 84304, 434 and the region list.
 
