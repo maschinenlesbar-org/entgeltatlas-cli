@@ -186,7 +186,7 @@ a 5xx and a request timeout that they are not "no data" and when to try again.
 
 ## Licence
 
-Code: AGPL-3.0-or-later or commercial
+Code: AGPL-3.0-or-later
 ([LICENSING.md](https://github.com/maschinenlesbar-org/entgeltatlas-cli/blob/main/LICENSING.md)).
 Data: the figures are the Statistik der Bundesagentur für Arbeit's, served live, under the BA's
 own terms, not an open licence: they may be stored and passed on with the source
