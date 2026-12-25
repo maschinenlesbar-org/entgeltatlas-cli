@@ -21,8 +21,12 @@ This installs the **`entgeltatlas-mcp`** command (Node.js 22.12+). Or run the co
 linux/amd64 and linux/arm64, which needs no Node.js:
 
 ```bash
-docker run -i --rm ghcr.io/maschinenlesbar-org/entgeltatlas-mcp:latest
+docker run -i --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  ghcr.io/maschinenlesbar-org/entgeltatlas-mcp:latest
 ```
+
+The flags keep the container's file system read-only, drop every Linux capability and rule out
+gaining privileges; the server needs none of them, and every release is smoke-tested that way.
 
 ## API key
 
@@ -42,7 +46,7 @@ One INFO record on stderr says which, never the key. The key is replaced with `*
 record, result and error (a key shorter than 16 characters only where it stands whole, not inside a
 longer word of the data). The server takes no key on its command line. A lookup that fails (the web
 app unreachable) is that call's error, and the next call tries again. In a container without network
-access to web.arbeitsagentur.de, pass the key: `docker run -i --rm -e ENTGELTATLAS_API_KEY
+access to web.arbeitsagentur.de, pass the key: `docker run -i --rm --read-only --cap-drop ALL --security-opt no-new-privileges -e ENTGELTATLAS_API_KEY
 ghcr.io/…`.
 
 ## Connect a client
@@ -54,7 +58,8 @@ The server speaks MCP on stdio by default.
 ```bash
 claude mcp add entgeltatlas -- entgeltatlas-mcp
 # or with the image:
-claude mcp add entgeltatlas -- docker run -i --rm ghcr.io/maschinenlesbar-org/entgeltatlas-mcp:latest
+claude mcp add entgeltatlas -- docker run -i --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  ghcr.io/maschinenlesbar-org/entgeltatlas-mcp:latest
 ```
 
 **Claude Desktop** (`claude_desktop_config.json`)
@@ -81,7 +86,7 @@ claude mcp add --transport http entgeltatlas http://127.0.0.1:3000/mcp
 
 The key is public, so HTTP needs no authentication for it. In a container, publish the port on
 loopback only:
-`docker run --rm -p 127.0.0.1:3000:3000 ghcr.io/maschinenlesbar-org/entgeltatlas-mcp:latest --transport http --host 0.0.0.0 --allowed-hosts localhost,127.0.0.1`.
+`docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:3000:3000 ghcr.io/maschinenlesbar-org/entgeltatlas-mcp:latest --transport http --host 0.0.0.0 --allowed-hosts localhost,127.0.0.1`.
 
 For scripts and shared configs, pin a release and its digest from the
 [release notes](https://github.com/maschinenlesbar-org/entgeltatlas-cli/releases) instead of
