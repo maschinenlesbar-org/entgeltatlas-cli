@@ -4,6 +4,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CredentialStore } from "../src/cli/credentials.js";
 import { run } from "../src/cli/run.js";
 import { EntgeltatlasClient } from "@maschinenlesbar.org/entgeltatlas-client/internal/client";
 import type { CliDeps } from "../src/cli/io.js";
@@ -94,6 +98,37 @@ test("obtain-key prints only the key on stdout, provenance on stderr", async () 
   assert.deepEqual(cli.out, [EXPECTED_KEY]);
   assert.ok(cli.err.join("\n").includes(KEY_SOURCE_URL));
   assert.match(untimed(cli.err.join("\n")), /^INFO  \[entgeltatlas\.obtain-key\] Obtained the public key from .*not checked against the API/);
+});
+
+test("obtain-key --save stores the key, replaces the old one and prints nothing on stdout", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "entgeltatlas-save-"));
+  try {
+    const store = new CredentialStore(join(dir, "entgeltatlas", "credentials"));
+    store.set("api-key", "an-older-key");
+    // Nothing obtained, nothing stored.
+    const failing = makeCli(() => rawResponse("# no key here", "text/plain"));
+    assert.equal(await run(["obtain-key", "--save"], { ...failing.deps, credentials: () => store }), 1);
+    assert.equal(store.stored("api-key")?.value, "an-older-key");
+
+    const cli = makeCli(() => rawResponse(SOURCE_DOC, "text/html"));
+    assert.equal(await run(["obtain-key", "--save"], { ...cli.deps, credentials: () => store }), 0);
+    assert.equal(store.stored("api-key")?.value, EXPECTED_KEY);
+    assert.deepEqual(cli.out, []);
+    assert.match(cli.err.join("\n"), /INFO  \[entgeltatlas\.config\] Stored api-key \(\*\*\*\*\) in .*credentials\.$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("obtain-key --save with --export, or without a credentials file, fails before any request", async () => {
+  const both = makeCli(() => rawResponse(SOURCE_DOC, "text/html"));
+  assert.equal(await run(["obtain-key", "--save", "--export"], both.deps), 2);
+  const none = makeCli(() => rawResponse(SOURCE_DOC, "text/html"));
+  assert.equal(await run(["obtain-key", "--save"], none.deps), 1);
+  for (const cli of [both, none]) {
+    assert.equal(cli.mt.calls.length, 0);
+    assert.deepEqual(cli.out, []);
+  }
 });
 
 test("obtain-key --export emits a quoted, eval-safe export line", async () => {
