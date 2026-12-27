@@ -9,11 +9,10 @@
 // credentials file `entgeltatlas config set api-key` writes, else obtains the published key with
 // the client's obtainKey, as `entgeltatlas obtain-key` does. Never from argv.
 
-import { API_KEY_CREDENTIAL, CredentialStore } from "@maschinenlesbar.org/entgeltatlas-client/internal/credentials";
+import { CredentialStore, resolveCredentials } from "@maschinenlesbar.org/entgeltatlas-client/internal/credentials";
 import { DEFAULT_BASE_URL } from "@maschinenlesbar.org/entgeltatlas-client";
 import { API_KEY_ENV_VAR, obtainKey } from "@maschinenlesbar.org/entgeltatlas-client/internal/obtain-key";
-import { EntgeltatlasError, EntgeltatlasValidationError } from "@maschinenlesbar.org/entgeltatlas-client/internal/errors";
-import { apiKeyProblem } from "@maschinenlesbar.org/entgeltatlas-client/internal/validate";
+import { EntgeltatlasError } from "@maschinenlesbar.org/entgeltatlas-client/internal/errors";
 import type { CredentialContext, FoundCredentials } from "./credentials.js";
 
 export {
@@ -43,29 +42,24 @@ export function apiBase(baseUrl: string | undefined): string {
 const KEY_RETRY_WAIT_MS = 1000;
 
 /**
- * The API key, in this order: ENTGELTATLAS_API_KEY from the server's environment (what an MCP
- * client's config sets), the credentials file (`entgeltatlas config set api-key`; only when the
- * server runs from its bin), or the public key obtained from the BA's Entgeltatlas web app. An
- * ENTGELTATLAS_API_KEY no header can carry, and a stored value the CLI would refuse too, are errors
- * naming the fix: never silently skipped. A key that can't be obtained says how to give one.
- * Every form of the key is a secret of the server from here on.
+ * The API key: ENTGELTATLAS_API_KEY from the server's environment (what an MCP client's config sets) or
+ * the file ENTGELTATLAS_API_KEY_FILE names, else $CREDENTIALS_DIRECTORY (systemd), else the credentials file
+ * (`entgeltatlas config set api-key`; only when the server runs from its bin), else the public key,
+ * obtained from where it is published. A key that cannot be used is an error naming its source and
+ * the fix: never silently skipped. A key that can't be obtained says how to give one. Every form of
+ * the key is a secret of the server from here on.
  */
 export async function findCredentials(context: CredentialContext): Promise<FoundCredentials> {
-  const fromEnv = context.env[API_KEY_ENV_VAR];
-  if (fromEnv !== undefined && fromEnv.trim() !== "") {
-    const key = fromEnv.trim();
-    const problem = apiKeyProblem(key);
-    if (problem !== undefined) throw new EntgeltatlasValidationError(`Invalid ${API_KEY_ENV_VAR} in the server's environment: ${problem}`);
-    return { clientOptions: { apiKey: key }, secrets: [fromEnv, key], source: `the API key from the ${API_KEY_ENV_VAR} environment variable` };
-  }
-  if (context.credentialsFile) {
-    const store = CredentialStore.fromEnv(context.env);
-    const raw = store.get(API_KEY_CREDENTIAL);
-    // A stored value the CLI would refuse is an error naming the file and the fix (usable()).
-    const stored = store.usable(API_KEY_CREDENTIAL);
-    if (stored !== undefined) {
-      return { clientOptions: { apiKey: stored }, secrets: [raw ?? stored, stored], source: `the API key stored in ${store.path} (entgeltatlas config)` };
-    }
+  const secrets: string[] = [];
+  const given = await resolveCredentials({
+    env: context.env,
+    store: context.credentialsFile ? CredentialStore.fromEnv(context.env) : undefined,
+    onSecret: (value) => secrets.push(value),
+    // The server's stderr is its log, and nobody could answer a prompt there.
+    helper: { stderr: "ignore" },
+  });
+  if (given !== undefined) {
+    return { clientOptions: { apiKey: given.values["api-key"] }, secrets, source: `the API key from ${given.places["api-key"]!.where}` };
   }
   try {
     const obtained = await obtainKey({

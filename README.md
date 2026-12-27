@@ -63,8 +63,8 @@ API needs, on stdio or Streamable HTTP. The tools handle the skills' traps: no o
 search (a KldB code is never guessed), irregular region codes and the Ost/West regions that answer
 no rows, negative figures that are markers and never amounts, censoring at the contribution
 ceiling, a branch never crossed with gender or age. The server finds the public key by itself:
-`ENTGELTATLAS_API_KEY`, else the key stored with `entgeltatlas config set api-key`, else the
-published one, obtained at the first call (never bundled). Setup for Claude Code, Claude Desktop
+`ENTGELTATLAS_API_KEY` (or `ENTGELTATLAS_API_KEY_FILE`), else a systemd credential, else the key
+stored with `entgeltatlas config set api-key`, else the published one, obtained at the first call (never bundled). Setup for Claude Code, Claude Desktop
 and VS Code: [MCP.md](https://github.com/maschinenlesbar-org/entgeltatlas-cli/blob/main/MCP.md).
 
 ```bash
@@ -82,31 +82,51 @@ The API needs a static **`X-API-Key`** (the public `clientId` of the BA's own
 Entgeltatlas web app).
 No key is bundled with this tool — see **[Obtain key](#obtain-key)** below.
 
-**Or store it once**, in a credentials file of its own (the same mechanism as
-[openka-cli](https://github.com/maschinenlesbar-org/openka-cli)'s `ka config`):
+The CLI looks for a key in this order, and the first source that has one wins:
+*command line > environment variable or its `_FILE` > `$CREDENTIALS_DIRECTORY` > credentials file > none*.
+
+- **On the command line**: `--api-key <key>` (visible in `ps` and kept in the shell history).
+- **In the environment**: `ENTGELTATLAS_API_KEY`, or `ENTGELTATLAS_API_KEY_FILE` naming a file that holds the key
+  (Docker's and Kubernetes' secrets). Setting both is a usage error (exit `2`); a blank variable
+  counts as unset.
+- **From systemd**: a file named `api-key` in `$CREDENTIALS_DIRECTORY`
+  (`LoadCredential=api-key:<path>`).
+- **Stored once**, in a credentials file of its own:
 
 ```bash
-entgeltatlas config set api-key                         # typed at a prompt, without echo
-entgeltatlas obtain-key | entgeltatlas config set api-key   # or the published key, piped in
-entgeltatlas config get api-key                         # masked: **** (abcd…wxyz from 20 characters; --reveal prints it whole)
-entgeltatlas config list                                # what is stored, and where
+entgeltatlas obtain-key --save                       # the published key, stored without being shown
+entgeltatlas config set api-key                      # or your own: typed at a prompt, without echo, or piped in
+entgeltatlas config get api-key                      # masked: **** (abcd…wxyz from 20 characters; --reveal prints it whole)
+entgeltatlas config list                             # what is stored, and where
 entgeltatlas config unset api-key
 ```
 
-The value is never taken from the command line, so it reaches neither shell history
+`config set` never takes the value from the command line, so it reaches neither shell history
 nor `ps`. The file is `$XDG_CONFIG_HOME/entgeltatlas/credentials` (else
 `~/.config/entgeltatlas/credentials`): mode 0600 in a directory of mode 0700, replaced
-atomically by one writer at a time (`credentials.lock` beside it), and not read at all while anyone else could read it. It is consulted only
-when neither `--api-key` nor `ENTGELTATLAS_API_KEY` gives a key. A value edited into the
-file by hand that `config set` would refuse (blank, whitespace inside, a line break, an
-escape sequence) is refused when it is read — by the data commands, `config get` and
-`config list` alike — naming the file (exit `1`).
+atomically by one writer at a time (`credentials.lock` beside it). A link (as the file and as the
+`entgeltatlas` directory alike), another user's file or one others can read is refused, naming the
+fix. A value edited into the file by hand that `config set` would refuse (blank, whitespace inside,
+a line break, an escape sequence) is refused when it is read, by the data commands, `config get` and
+`config list` alike, naming the file (exit `1`).
 
-Precedence is **`--api-key` flag > `ENTGELTATLAS_API_KEY` env var > the credentials
-file > none**. The
+The file holds the key in plain text. To keep a key of your own in a password manager instead, store a
+command that prints it:
+
+```bash
+entgeltatlas config set api-key --helper 'pass show example'
+```
+
+The command runs through `/bin/sh` each time the key is needed: the first line it prints is the key,
+it has 60 seconds, and its own prompt can show on the terminal. `config get` and `config list` show
+the command, not the key (`config get --reveal` runs it). Not on Windows. Nothing here asks a
+password manager or keychain by itself.
+
+The
 `codes` command works with no key at all — and, like `--help` and `obtain-key`, also
 when `ENTGELTATLAS_API_KEY` holds something malformed; only the commands that send a
-request check the variable (`Invalid ENTGELTATLAS_API_KEY: …`, exit 2).
+request look for the key and check it (the error names the source; exit 2 for the flag and the
+variable, 1 for a file).
 
 A `--base-url` on plain `http:` to a host other than loopback (`localhost`, `127.0.0.0/8`,
 `::1`) gets one warning on stderr before the first request, a `WARN` record of
@@ -137,13 +157,17 @@ print is **no longer accepted** (an empty 403 since 2026); don't use it.
 # this shell only
 eval "$(entgeltatlas obtain-key --export)"
 
-# or keep it for later — appends one `export …` line to your shell profile
+# or stored in the credentials file: every later run finds it
+entgeltatlas obtain-key --save
+
+# or in the shell profile — appends one `export …` line to your shell profile
 entgeltatlas obtain-key --export >> ~/.zshrc     # ~/.bashrc on bash
 ```
 
 `--export` prints a single shell-quoted `export ENTGELTATLAS_API_KEY='…'` line on
 stdout (the "obtained from …" note goes to stderr, so it never lands in your
-profile). The plain form composes too:
+profile). `--save` stores the key as `entgeltatlas config set api-key` would, replacing a stored one,
+and prints only where it went; the two cannot be combined. The plain form composes too:
 
 ```bash
 export ENTGELTATLAS_API_KEY="$(entgeltatlas obtain-key)"
@@ -162,8 +186,8 @@ is no guarantee the API will answer: see the 403 heads-up below.
 > 0.1.0, which read the key from there) with the short `clientId` its web app uses, and
 > the gateway refuses the UUID. If you get an empty 403 (exit code `3`), re-run
 > `entgeltatlas obtain-key` and retry with what it prints (the hint on stderr names
-> where the rejected key came from: `--api-key`, `ENTGELTATLAS_API_KEY` or the
-> credentials file); if a freshly obtained key still gets the 403, your network is the
+> where the rejected key came from: `--api-key`, `ENTGELTATLAS_API_KEY` or a file
+> by its path); if a freshly obtained key still gets the 403, your network is the
 > likelier cause. The upstream's OAuth
 > client-credentials flow is not needed. `codes` keeps working offline.
 

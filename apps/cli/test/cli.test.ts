@@ -274,7 +274,7 @@ test("a header-invalid ENTGELTATLAS_API_KEY is a usage error, not 'Unexpected er
   assert.equal(code, 2);
   assert.equal(cli.mt.calls.length, 0);
   // The env path names the variable to fix; the reason is the library's.
-  assert.equal(untimed(cli.err.join("\n")), "ERROR [entgeltatlas.cli] Invalid ENTGELTATLAS_API_KEY: Value contains control characters.");
+  assert.equal(untimed(cli.err.join("\n")), "ERROR [entgeltatlas.cli] The api-key in the environment variable ENTGELTATLAS_API_KEY cannot be used: The value holds whitespace or control characters; a key is one token.");
 });
 
 test("an answer nested too deeply is a clean error; it suggests --compact only where --compact prints it (D7)", async () => {
@@ -450,7 +450,7 @@ test("a key with whitespace inside is a usage error from the flag and from the e
   for (const [argv, env, name] of [
     [["--api-key", "infosys\tbub-ega", "entgelte", "84304"], {}, /option '--api-key <key>'/],
     [["--api-key", "infosys bub-ega", "entgelte", "84304"], {}, /option '--api-key <key>'/],
-    [["entgelte", "84304"], { ENTGELTATLAS_API_KEY: "infosys\tbub-ega" }, /Invalid ENTGELTATLAS_API_KEY/],
+    [["entgelte", "84304"], { ENTGELTATLAS_API_KEY: "infosys\tbub-ega" }, /The api-key in the environment variable ENTGELTATLAS_API_KEY cannot be used/],
   ] as const) {
     const cli = makeCli(() => jsonResponse(fx.entgelteResult), { ...env });
     assert.equal(await run([...argv], cli.deps), 2, JSON.stringify(argv));

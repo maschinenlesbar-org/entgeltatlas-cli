@@ -6,9 +6,9 @@ import type { Command } from "commander";
 import { InvalidArgumentError } from "commander";
 import { logOf, type CliDeps } from "./io.js";
 import { pidsProblem, responseCapFor } from "./limits.js";
-import { API_KEY_CREDENTIAL } from "@maschinenlesbar.org/entgeltatlas-client/internal/credentials";
+import { resolveCredentials } from "./credentials.js";
 import type { EntgeltatlasClientOptions } from "@maschinenlesbar.org/entgeltatlas-client/internal/client";
-import { EntgeltatlasError, EntgeltatlasValidationError } from "@maschinenlesbar.org/entgeltatlas-client/internal/errors";
+import { EntgeltatlasError } from "@maschinenlesbar.org/entgeltatlas-client/internal/errors";
 import { API_KEY_ENV_VAR } from "@maschinenlesbar.org/entgeltatlas-client/internal/obtain-key";
 import { API_KEY_PHRASE, DEFAULT_BASE_URL, cleartextProblem, isBidiControl, type RetryEvent } from "@maschinenlesbar.org/entgeltatlas-client/internal/engine";
 import { dimensionCodeProblem, type DimensionParam } from "@maschinenlesbar.org/entgeltatlas-client/internal/codes";
@@ -22,9 +22,6 @@ import {
   normalizeToken,
   tokenProblem,
 } from "@maschinenlesbar.org/entgeltatlas-client/internal/validate";
-
-/** The name the API key is stored under in the credentials file (`entgeltatlas config set api-key`). */
-export { API_KEY_CREDENTIAL };
 
 /**
  * commander value-parser: a plain base-10 non-negative integer.
@@ -366,25 +363,6 @@ export interface ActionContext {
 }
 
 /**
- * A key that came from ENTGELTATLAS_API_KEY (not from --api-key) is checked by the
- * library's rule (headerValueProblem) here, before the client is built, so the error
- * names the variable the user has to fix — `Invalid ENTGELTATLAS_API_KEY: …` rather
- * than the client's `Invalid apiKey: …` — and never repeats the value. Only commands
- * that build a client call this: help, `codes` and `obtain-key` never read the key.
- */
-export function assertEnvKey(command: Command, global: GlobalOptions): void {
-  if (global.apiKey === undefined || command.getOptionValueSourceWithGlobals("apiKey") !== "env") return;
-  const reason = apiKeyProblem(global.apiKey);
-  if (reason !== undefined) throw new EntgeltatlasValidationError(`Invalid ${API_KEY_ENV_VAR}: ${reason}`);
-}
-
-function rootOf(command: Command): Command {
-  let root = command;
-  while (root.parent !== null) root = root.parent;
-  return root;
-}
-
-/**
  * Wrap an async command action with consistent global-option resolution and
  * client construction. The callback receives a context (client + resolved global
  * options + this command's options) and the command's positional arguments.
@@ -406,31 +384,23 @@ export function action(
     const limits = deps.limits?.() ?? {};
     const problem = pidsProblem(limits);
     if (problem !== undefined) throw new EnvironmentError(problem);
-    assertEnvKey(command, global);
     const options = toEngineOptions(global);
     const given = command.getOptionValueSourceWithGlobals("maxResponseBytes");
     const memory = given === undefined || given === "default" ? limits.memoryBytes : undefined;
     if (memory !== undefined) options.maxResponseBytes = responseCapFor(memory);
-    // flag > ENTGELTATLAS_API_KEY > the credentials file (`entgeltatlas config set
-    // api-key`) > none. The file is read only here, when no key came from the first
-    // two, so a problem with it never stands in the way of a key given another way.
-    // A stored value `config set` would refuse (the file edited by hand) is an
-    // EntgeltatlasError naming the file, never repeating the value
-    // (`CredentialStore.usable`).
-    if (options.apiKey === undefined && deps.credentials !== undefined) {
-      const store = deps.credentials();
-      // A secret of the run the moment it is read, whatever happens to it next.
-      const raw = store.get(API_KEY_CREDENTIAL);
-      if (raw !== undefined) deps.addSecret?.(raw);
-      const stored = store.usable(API_KEY_CREDENTIAL);
-      if (stored !== undefined) {
-        options.apiKey = stored;
-        // The 401/403 hint in run.ts names the file the rejected key came from.
-        deps.storedKeyPath = store.path;
-        // On the program too, source "config": the 401/403 hint in run.ts asks the
-        // program whether a key was sent, and from where.
-        rootOf(command).setOptionValueWithSource("apiKey", stored, "config");
-      }
+    // --api-key > ENTGELTATLAS_API_KEY or its _FILE > $CREDENTIALS_DIRECTORY > the credentials file > none.
+    // A later source is not read when an earlier one gives a key, so a problem with it never
+    // stands in the way.
+    const found = await resolveCredentials({
+      env: deps.env ?? process.env,
+      flags: global.apiKey === undefined ? {} : { "api-key": { value: global.apiKey, flag: "--api-key" } },
+      store: deps.credentials?.(),
+      onSecret: (value) => deps.addSecret?.(value),
+      helper: { stderr: "inherit" },
+    });
+    if (found !== undefined) {
+      options.apiKey = found.values["api-key"];
+      deps.keyPlace = found.places["api-key"];
     }
     options.onRetry = (event) => logOf(deps).warn("http", retryMessage(event));
     // An answer delivered changed (invalid text replaced with U+FFFD) is never silent.

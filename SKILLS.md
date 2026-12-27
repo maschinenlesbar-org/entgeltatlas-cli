@@ -23,8 +23,7 @@ They compose: **code-finder → lookup**, or **code-finder → gap-analyzer**.
   [Entgeltatlas web app](https://web.arbeitsagentur.de/entgeltatlas/):
   ```bash
   eval "$(entgeltatlas obtain-key --export)"        # this shell
-  entgeltatlas obtain-key --export >> ~/.zshrc      # or keep it for later
-  entgeltatlas obtain-key | entgeltatlas config set api-key   # or in the credentials file
+  entgeltatlas obtain-key --save                    # or stored for every later run
   ```
 - **Note:** a **403** with an empty body looks the same for a wrong or stale key and
   a network `rest.arbeitsagentur.de` refuses. The BA changed the key in 2026 (the UUID

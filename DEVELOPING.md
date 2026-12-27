@@ -46,8 +46,8 @@ tsconfig.docs.json   # TypeDoc only: the package entry, with the client read fro
   the CLI needs beyond that; `"./test/*"` reaches the client's test helpers and fixtures
   from the CLI's tests (not bundled). Only `"."` is part of the library.
 - **Dependencies point one way:** the app depends on the client, the client on nothing
-  in the workspace. `obtainKey()` (reading the key from the page it is published in) and the
-  credentials file's store are client code, which both apps use; the `obtain-key` and `config`
+  in the workspace. `obtainKey()` (reading the key from the page it is published in), the
+  credentials file's store and the lookup of the key are client code, which both apps use; the `obtain-key` and `config`
   commands are the CLI's.
 - **The version lives in `apps/cli/package.json`** (and, the same, in `apps/mcp/package.json`).
   The root has none; a plain `npm version` at the root is refused. Release with
@@ -70,13 +70,14 @@ packages/client/src/
     errors.ts    # Entgeltatlas{Error,ApiError,NetworkError,ValidationError,ParseError}
     client.ts    # EntgeltatlasClient — entgelte() + reference lists
     obtain-key.ts # obtainKey(): reads the public key from the page it is published in
-    credentials.ts # CredentialStore — the credentials file behind `entgeltatlas config` (internal)
+    credentials.ts # the credentials file, secret files, helpers, resolveCredentials (internal)
+    credentials-spec.ts # this API's credential: name, variable, flag, rule (internal)
     operations.ts # the skills' use cases: lookupPay / comparePay / findCodes
     index.ts     # the client's public surface (the library entry re-exports it)
 apps/cli/src/cli/
     io.ts        # injectable I/O + env seam (CliDeps); API_KEY_ENV_VAR; the logger and the clock
     log.ts       # the stderr log: records with ts, level, topic; --log-format text|jsonl
-    credentials.ts # re-exports the client's CredentialStore
+    credentials.ts # reading a secret without argv (prompt, stdin), storing one
     limits.ts    # the container's cgroup limits (memory -> response cap, pids)
     shared.ts    # option parsers (incl. KldB + dimension-code), the dimension flag names, render
     commands/    # entgelte + reference lists + codes, config, obtain-key
@@ -170,37 +171,42 @@ Entgeltatlas web app configures (`infosysbub-ega` on 2026-10-06). The UUID
 refused with an empty 403 since 2026 (investigated on 2026-10-06, see
 `.reviews/2026-10-05-exploratory/entgeltatlas-cli/auth-investigation-2026-10-06.md` in
 the workspace). It flows through `EngineOptions.defaultHeaders`
-(set in `client.ts` from `apiKey`); the CLI seeds `--api-key` from
-`ENTGELTATLAS_API_KEY` with precedence **flag > env > the credentials file > none**. Flag, env var and
+(set in `client.ts` from `apiKey`). Flag, env var and
 `apiKey` share one rule: `normalizeApiKey` trims the key (blank = no key), then
 `apiKeyProblem` checks the trimmed value: `headerValueProblem` (`Invalid apiKey: Value contains
 control characters.`), then whitespace inside (`… The key holds whitespace inside; a key is one
 token.`, the rule the credentials file already had); only a blank `--api-key` flag is a CLI-only usage error, because it
-would override the env key. The CLI seeds the env key with the source `"env"` and checks
-it only in a command that builds a client (`assertEnvKey` in `shared.ts`, the library's
-rule, the message naming `ENTGELTATLAS_API_KEY`), so help, `codes` (which builds no
+would win over the env key. The CLI looks for a key only in a command that builds a client
+(`action()` in `shared.ts`; the message names the source), so help, `codes` (which builds no
 client) and `obtain-key` work whatever the variable holds (P19).
 
-The credentials file is written by the CLI only; its store lives with the client as an internal
-module, so the MCP server can read it too: `packages/client/src/credentials.ts` (`CredentialStore`,
-the same mechanism as openka-cli's `ka config`, not part of the library's public surface;
-`apps/cli/src/cli/credentials.ts` re-exports it) and `entgeltatlas
-config` (`apps/cli/src/cli/commands/config.ts`). It reaches the CLI through `CliDeps.credentials`,
-which only `defaultDeps` sets, so a test that does not ask for one never reads the user's
-file; `action()` (`apps/cli/src/cli/shared.ts`) reads it only when neither the flag nor the env
-var gave a key, reads it through `CredentialStore.usable` (trimmed; a hand-edited value
-`config set` would refuse — `credentialProblem`: blank, whitespace or control characters
-inside, or what the library's header rule refuses — is an error naming the file, and
-`config get`/`config list` read through the same check), and sets it on the program
-with the source `"config"` (and its path in `CliDeps.storedKeyPath`) so the 401/403
-hint knows a key was sent and names where it came from: the file, `ENTGELTATLAS_API_KEY`
-or `--api-key`. `config set` and `config unset` change the file by one writer at a time
-(`credentials.lock` beside it, created exclusively, waited for up to 2 s, taken over after
-30 s). `config set` reads through `CliIO.readSecret` (`readSecretFrom`: raw mode without echo on a terminal, the
-whole input from a pipe, at most 64 KiB either way, `MAX_SECRET_BYTES`), never from argv.
-On a terminal it drops escape sequences (arrow keys, bracketed-paste markers), keeps
-every other character (so a tab is refused, as from a pipe) and refuses a paste with
-more after its first line break.
+Finding the key is the apps' job, with one function of the client, `resolveCredentials`
+([`credentials.ts`](packages/client/src/credentials.ts), internal, not part of the library's public
+surface), so that the CLI and the MCP server agree. Precedence: *command line > environment variable or its `_FILE` > `$CREDENTIALS_DIRECTORY` > credentials file > none*. The later sources are not
+even read once one gives a key, and a key that cannot be used is an error naming its source, never a
+reason to try the next. What differs per API (the name, the variable, the rule for a value) is
+[`credentials-spec.ts`](packages/client/src/credentials-spec.ts); the rest is the workspace's shared
+kit, the same file in every CLI that needs a credential.
+
+- **The credentials file** (`entgeltatlas config`): JSON of name → value or `{ "helper": "<command>" }`,
+  0600 in a 0700 directory, replaced atomically under a lock. It reaches the CLI through
+  `CliDeps.credentials`, which only `defaultDeps` sets, and the server only when it runs from its
+  bin: a test never reads a user's file.
+- **A `_FILE` or systemd credential** is a regular file of at most 4 KiB, in UTF-8, one trailing line
+  break dropped. Its owner and mode are not checked: an orchestrator mounts it as root's, 0444, or
+  through a link.
+- **A helper** runs through `/bin/sh -c` without stdin, 60 s at most; the first line counts. Only one
+  the user stored is ever run; nothing here asks a keychain by itself. Its stderr goes to the terminal in
+  the CLI, nowhere in the server, whose stderr is the log.
+- **Secrets**: a value is handed to `CliDeps.addSecret` before it is checked, and replaced in every
+  record from then on.
+- **`config set`** reads through `CliIO.readSecret` (`readSecretFrom` in the CLI's `credentials.ts`:
+  raw mode without echo on a terminal, the whole input from a pipe, at most 64 KiB either way), never
+  from argv. On a terminal it drops escape sequences (arrow keys, bracketed-paste markers), keeps
+  every other character (so a tab is refused, as from a pipe) and refuses a paste with more after its
+  first line break. `obtain-key --save` stores through the same function.
+- **The 401/403 hint**: `action()` records where the key came from in `CliDeps.keyPlace`, so the hint
+  names the source of the key that was sent, or says that none was.
 
 No key is bundled —
 `obtain-key` (packages/client/src/obtain-key.ts) reads it from the web app's page
@@ -424,7 +430,9 @@ backslash and a repaired scheme refused, requests to the parsed host, linear std
 the glued-URL case is skipped: this CLI's stdout redaction matches argv's userinfo exactly and
 has no pattern pass), **P30** output links (all skipped, `HAS_OUTPUT_OPTION = false`: no `-o`;
 the adapter has stand-ins for the shapes the body uses), **P31** the release pipeline (read as
-text). The API key is scrubbed by the same code; the client's `client.test.ts` checks it for the
+text), **P33** the credentials file and the other sources of the key (which one a run sends; `config`
+never takes or repeats a value from argv; a refused file; no secret in a record or in `--help`;
+helpers, fake ones only). The API key is scrubbed by the same code; the client's `client.test.ts` checks it for the
 escaped echo, a quoted label and the Location.
 
 ### One data endpoint, a bare array
@@ -544,8 +552,8 @@ shared check.
   identical response (text/plain, one-space body; seen again on 2026-09-15, when
   the fetched key and a wrong UUID both got it while the Ausbildungssuche API on
   the same gateway answered 200 for its own key). `run.ts` maps 401/403 → exit 3
-  with a hint naming every cause and the source of the key that was sent (the
-  credentials file by its path, `ENTGELTATLAS_API_KEY` or `--api-key`), or saying that no
+  with a hint naming every cause and the source of the key that was sent (a file
+  by its path, `ENTGELTATLAS_API_KEY` or `--api-key`), or saying that no
   key was sent.
 - **2026-09-26:** the obtained key (it matches the upstream README's `client_id`)
   got an empty 403 on `entgelte`, `regionen` and `geschlechter`; a wrong UUID and a
@@ -665,10 +673,10 @@ under `apps/` together, one version, one tag. Its npm README is the root `MCP.md
 
 **The API key.** The kit's credentials hook (`apps/mcp/src/mcp/credentials.ts`) asks `api.ts`'s
 `findCredentials` once, at the first tool call that needs the client, and builds the client with
-what it returns. `findCredentials` takes `ENTGELTATLAS_API_KEY` from the server's environment
-(checked with `apiKeyProblem`), else (only when the server runs from its bin, never in a test) the
-`api-key` of the credentials file through the client's `CredentialStore.usable` (a stored value the
-CLI would refuse is an error naming the file and the fix, never skipped), else the published key
+what it returns. `findCredentials` takes the key as the CLI does, through the client's
+`resolveCredentials` (`ENTGELTATLAS_API_KEY` or its `_FILE`, a systemd credential, and, only when the
+server runs from its bin, never in a test, the credentials file; a value that cannot be used is an
+error naming its source, never skipped), else the published key
 through the client's `obtainKey` (as `entgeltatlas obtain-key`, from the BA's web app), over the
 server's limited transport and inside the call's deadline; a failure there says how to set the key
 instead. obtainKey's own wait before a retry is cut to 1 s there: a 429's Retry-After is the

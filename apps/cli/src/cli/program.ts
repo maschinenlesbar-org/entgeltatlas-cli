@@ -12,12 +12,11 @@ import { EntgeltatlasClient } from "@maschinenlesbar.org/entgeltatlas-client/int
 import { MAX_TIMEOUT_MS } from "@maschinenlesbar.org/entgeltatlas-client/internal/http";
 import { DEFAULT_MAX_RETRIES, MAX_RETRIES, MAX_RETRY_AFTER_MS } from "@maschinenlesbar.org/entgeltatlas-client/internal/engine";
 import { parseApiKey, parseBaseUrl, parseBoundedInt, parseHeaderValue } from "./shared.js";
-import { normalizeApiKey } from "@maschinenlesbar.org/entgeltatlas-client/internal/validate";
 import { registerCommands } from "./commands/entgelte.js";
 import { registerObtainKeyCommands } from "./commands/obtain-key.js";
 import { registerConfigCommands } from "./commands/config.js";
 import { DEFAULT_LOG_FORMAT, logFormatProblem } from "./log.js";
-import { CredentialStore } from "./credentials.js";
+import { CredentialStore, readSecretFrom } from "./credentials.js";
 import { nodeHttpTransport } from "@maschinenlesbar.org/entgeltatlas-client/internal/http";
 
 /**
@@ -40,7 +39,7 @@ export const VERSION = readVersion();
 
 /** Default dependencies: real client + real stdout/stderr + real env. */
 export const defaultDeps: CliDeps = {
-  io: defaultIO,
+  io: { ...defaultIO, readSecret: (prompt) => readSecretFrom(process.stdin, process.stderr, prompt) },
   createClient: (options) => new EntgeltatlasClient(options),
   env: process.env,
   transport: nodeHttpTransport,
@@ -74,8 +73,8 @@ export function buildProgram(deps: CliDeps = defaultDeps): Command {
     .option("--base-url <url>", "API base URL", parseBaseUrl, "https://rest.arbeitsagentur.de")
     .option(
       "--api-key <key>",
-      `X-API-Key header value (env: ${API_KEY_ENV_VAR})`,
-      // A blank flag would replace the env value seeded below and send no key at
+      `X-API-Key header value (or ${API_KEY_ENV_VAR}, ${API_KEY_ENV_VAR}_FILE naming a file that holds it, or \`entgeltatlas config set api-key\`)`,
+      // A blank flag would win over the variable and send no key at
       // all, so it is a usage error rather than "unset"; otherwise the key is
       // trimmed and checked by the library's rule, as the env value is.
       parseApiKey,
@@ -105,15 +104,8 @@ export function buildProgram(deps: CliDeps = defaultDeps): Command {
     .option("--compact", "print JSON on a single line instead of pretty-printed")
     .showHelpAfterError();
 
-  // Seed --api-key from ENTGELTATLAS_API_KEY (the library's normalizeApiKey: trimmed,
-  // blank treated as unset), marked with the source "env". commander treats this as
-  // the option's value, which an explicit --api-key on the command line overrides
-  // during parse: flag > env var > the credentials file (read in `action` in
-  // shared.ts) > none. The value is checked only by a command that builds a client
-  // (see `action` in shared.ts), so help, `codes`, `config` and `obtain-key` work
-  // whatever the variable holds.
-  const envKey = normalizeApiKey(deps.env[API_KEY_ENV_VAR]);
-  if (envKey !== undefined) program.setOptionValueWithSource("apiKey", envKey, "env");
+  // Without --api-key the key is looked for at action time (`action()` in shared.ts), so help,
+  // `codes`, `config` and `obtain-key` work whatever the other sources hold.
 
   registerObtainKeyCommands(program, deps);
   registerConfigCommands(program, deps);

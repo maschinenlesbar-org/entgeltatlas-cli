@@ -8,7 +8,7 @@ single-line with `--compact`). The API needs an `X-API-Key` — see
 
 | Flag | Meaning |
 |---|---|
-| `--api-key <key>` | X-API-Key (env `ENTGELTATLAS_API_KEY`); a blank value is a usage error, not "no key"; an error never repeats the key |
+| `--api-key <key>` | X-API-Key (else `ENTGELTATLAS_API_KEY` or the file `ENTGELTATLAS_API_KEY_FILE` names, else the key stored with `entgeltatlas config set api-key`); a blank value is a usage error, not "no key"; an error never repeats the key |
 | `--base-url <url>` | API base (default `https://rest.arbeitsagentur.de`); `http:`/`https:` only, a path prefix is fine, a query (`?`), fragment (`#`), a backslash, surrounding whitespace, a scheme not followed by exactly `//` and the host (`http:host`, `http:///host`) or a `%` in the password that isn't an escape (write `%25`) is a usage error. Requests go to the URL as a URL parser reads it (host lower-cased, a default port dropped). A `user:password@` part is sent as Basic auth but shown as `***@` in everything the CLI prints, usage errors included. The key and the userinfo go to the base URL's origin only: a redirect to another host, port or scheme (http→https included) drops them, and a 401/403 then says so. A plain `http:` base URL other than loopback gets one warning on stderr per run, a `WARN` record of `entgeltatlas.http` (`… unencrypted to <host> (http:, not https:)`), naming the API key or the base URL's credentials when they travel (never their value) |
 | `--timeout <ms>` · `--max-response-bytes <n>` | time limit for a whole request (default 30 s, `0` = none) · cap on a response body (default 100 MiB, `0` = none); running out of either ends in `GET <url> failed: <reason>` (exit 6) |
 | `--max-retries <n>` | retries for a transient 429/503 or a reset connection, `0`–`10` (default 2); each waits 200 ms × attempt, or the server's `Retry-After` (seconds or HTTP-date) when that is longer — never less, so `Retry-After: 0` can't cause a burst. A `Retry-After` above 30 s is not retried: the error names the requested wait and says to try again later. Each retry logs one WARN record of `entgeltatlas.http` before it waits (`HTTP 503 from host: retry 1 of 3 in 2 s`); a reset that outlasts them ends in `GET <url> failed: socket hang up (after 2 retries)` |
@@ -34,13 +34,17 @@ is not repeated.
 
 ```bash
 entgeltatlas config set api-key                         # typed at a prompt, without echo
-entgeltatlas obtain-key | entgeltatlas config set api-key   # or piped in
+entgeltatlas obtain-key --save                          # or the published key
+entgeltatlas config set api-key --helper '<command>'    # or a command that prints it (a password manager's)
 entgeltatlas config get api-key [--reveal]
 entgeltatlas config list
 entgeltatlas config unset api-key
 ```
 
-Precedence is `--api-key` > `ENTGELTATLAS_API_KEY` > the credentials file > none. `config`
+Precedence is *command line > environment variable or its `_FILE` > `$CREDENTIALS_DIRECTORY` > credentials file > none*:
+`ENTGELTATLAS_API_KEY_FILE` names a file that holds the key (Docker's and Kubernetes' secrets), and a
+systemd service gets it with `LoadCredential=api-key:<path>`. Setting a variable and its `_FILE` is a
+usage error. `config`
 keeps the key in `$XDG_CONFIG_HOME/entgeltatlas/credentials` (else
 `~/.config/entgeltatlas/credentials`), mode 0600, written atomically. `config set` reads
 the value from a prompt without echo or from stdin (at most 64 KiB), never from the command line (an
@@ -54,7 +58,7 @@ the file's path on stderr; `config unset` removes it. A missing name, a link, an
 user's file or one others can read (`chmod 600` fixes it) exits 1, and so does a
 hand-edited value `config set` would refuse (naming the file; `config get` and `config
 list` refuse it too, so `config get api-key` exits 0 only for a usable key) — and the file is read
-only when neither the flag nor the env var gave a key, so a problem with it never stops
+only when no earlier source gave a key, so a problem with it never stops
 such a run.
 
 ## entgelte — salary statistics

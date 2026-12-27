@@ -7,6 +7,7 @@ import { buildProgram, defaultDeps } from "./program.js";
 import { logOf, type CliDeps } from "./io.js";
 import { DEFAULT_LOG_FORMAT, LOG_PROGRAM, createLogger, logFormatFromArgv, type LogFormat, type Logger } from "./log.js";
 import { API_KEY_ENV_VAR } from "./io.js";
+import { CredentialsError, type CredentialPlace } from "./credentials.js";
 import { COMMAND_NAMES, OutputError } from "./shared.js";
 import {
   EntgeltatlasApiError,
@@ -370,16 +371,16 @@ const EMPTY_403_CAUSES =
  * credentials file (its path), `ENTGELTATLAS_API_KEY` or `--api-key` — so the user
  * checks the key that was actually sent, not one of three candidates.
  */
-function rejectedKeyHint(status: number, program: Command, deps: CliDeps): string {
+function rejectedKeyHint(status: number, place: CredentialPlace): string {
   const rejected = `the API rejected the request (${status})`;
-  if (deps.storedKeyPath !== undefined) {
+  if (place.kind === "file" || place.kind === "helper") {
     return (
-      `${rejected} with the API key stored in ${deps.storedKeyPath}. Check it against \`entgeltatlas obtain-key\`: ` +
-      "`entgeltatlas obtain-key | entgeltatlas config set api-key` stores the current one " +
+      `${rejected} with the API key stored in ${place.where}. Check it against \`entgeltatlas obtain-key\`: ` +
+      "`entgeltatlas obtain-key --save` stores the current one " +
       `(--api-key and ${API_KEY_ENV_VAR} take precedence over the file). ${EMPTY_403_CAUSES}`
     );
   }
-  const from = program.getOptionValueSource("apiKey") === "env" ? `the ${API_KEY_ENV_VAR} env var` : "--api-key";
+  const from = place.kind === "env" ? `the ${place.where} env var` : place.where;
   return `${rejected} with the key from ${from}. Check it against \`entgeltatlas obtain-key\`. ${EMPTY_403_CAUSES}`;
 }
 
@@ -417,6 +418,7 @@ export function processLogger(argv: readonly string[], env: Record<string, strin
 function areaOf(err: EntgeltatlasError): string {
   if (err instanceof EntgeltatlasParseError) return "api";
   if (err instanceof OutputError) return "output";
+  if (err instanceof CredentialsError) return "config";
   return "cli";
 }
 
@@ -485,8 +487,7 @@ export async function run(argv: string[], deps: CliDeps = defaultDeps): Promise<
         // client_id the bundesAPI README still publishes, and the gateway refuses it
         // (investigated 2026-10-06). Say which key situation applies — no key, or
         // the source of the one sent — and name every cause without ruling one out.
-        const sentKey = typeof program.opts()["apiKey"] === "string";
-        log.info("api", sentKey ? rejectedKeyHint(err.status, program, deps) : noKeyHint(err.status));
+        log.info("api", deps.keyPlace !== undefined ? rejectedKeyHint(err.status, deps.keyPlace) : noKeyHint(err.status));
         return EXIT.AUTH;
       }
       return EXIT.OTHER;

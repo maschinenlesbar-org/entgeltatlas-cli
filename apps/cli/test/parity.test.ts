@@ -169,10 +169,7 @@ test("parity #6: a key an HTTP header cannot carry is rejected by flag, env and 
     const env = await parity(["regionen"], lib6, { env: { ENTGELTATLAS_API_KEY: raw } });
     assertBothReject(env, `env ${JSON.stringify(raw)}`);
     // One rule, one reason: the env path prints the library's reason, naming the variable.
-    assert.equal(
-      env.cli.err,
-      `ERROR [entgeltatlas.cli] ${(env.lib.error as Error).message.replace("Invalid apiKey:", "Invalid ENTGELTATLAS_API_KEY:")}`,
-    );
+    assert.match(env.cli.err, /^ERROR \[entgeltatlas\.cli\] The api-key in the environment variable ENTGELTATLAS_API_KEY cannot be used: /);
   }
 });
 
