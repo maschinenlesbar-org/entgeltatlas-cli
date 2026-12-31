@@ -1,0 +1,20 @@
+{
+  "repo": "entgeltatlas-cli",
+  "bin": "entgeltatlas",
+  "example": "entgeltatlas entgelte 84304",
+  "access": {
+    "type": "key",
+    "env": "ENTGELTATLAS_API_KEY"
+  },
+  "documents": "arbeitsagentur.de",
+  "de": {
+    "title": "Gehälter nach Beruf und Region",
+    "by": "Bundesagentur für Arbeit",
+    "text": "`entgeltatlas` zeigt das mittlere Bruttomonatsentgelt eines Berufs nach Anforderungsniveau, Region, Geschlecht, Alter und Branche."
+  },
+  "en": {
+    "title": "Salaries by occupation and region",
+    "by": "Federal Employment Agency",
+    "text": "`entgeltatlas` shows the median gross monthly salary of an occupation by skill level, region, gender, age and industry."
+  }
+}
